@@ -11,6 +11,7 @@ from orbitsplit.policy import (
     xlm_to_stroops,
 )
 from orbitsplit.server import PaidReportService
+from orbitsplit.store import ReplayStore
 
 
 class TestMoney(unittest.TestCase):
@@ -99,16 +100,41 @@ class TestPaidService(unittest.TestCase):
 
     def test_redeem_then_replay_blocked(self):
         svc = self.make()
-        status, _ = svc.redeem("txhash1")
+        status, _ = svc.redeem("a"*64)
         self.assertEqual(status, 200)
-        status, body = svc.redeem("txhash1")
+        status, body = svc.redeem("a"*64)
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "payment_already_redeemed")
 
     def test_unverified_payment_stays_402(self):
-        status, body = self.make(verdict=False).redeem("txhash2")
+        status, body = self.make(verdict=False).redeem("b"*64)
         self.assertEqual(status, 402)
         self.assertEqual(body["error"], "payment_not_verified")
+
+
+class TestReplayStore(unittest.TestCase):
+    def test_claim_once(self):
+        store = ReplayStore()
+        self.assertTrue(store.claim("c" * 64, "inv-1"))
+        self.assertFalse(store.claim("c" * 64, "inv-1"))
+        self.assertTrue(store.contains("c" * 64))
+        self.assertEqual(store.count(), 1)
+
+    def test_persists_across_reopen(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "replay.db")
+            ReplayStore(path).claim("d" * 64, "inv-2")
+            self.assertTrue(ReplayStore(path).contains("d" * 64))
+
+    def test_invalid_tx_hash_rejected(self):
+        svc = PaidReportService(
+            FakeClient(True), "GPROVIDER", "GPLATFORM",
+            price_stroops=xlm_to_stroops("2.5"), invoice_id="report-test",
+        )
+        status, body = svc.redeem("not-a-hash")
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "invalid_tx_hash")
 
 
 if __name__ == "__main__":
