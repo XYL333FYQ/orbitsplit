@@ -1,0 +1,18 @@
+{
+  "run_id": "59f9bead",
+  "network": "stellar-testnet",
+  "accounts": {
+    "agent": "GCQKWN7LPGGDU36KNJYQVJJMWZGNCQ4D4ZMQ5R3HPUV7SWSGUGH2PLCJ",
+    "provider": "GAV4JWKUP4S37KTIAEYFUT3THI26A3QARCZVRXKDCQTLXOA7F4J74HWK",
+    "platform": "GA3HHAZZ5VS7QLSCPNUKNHWSIVPWTFHDDBFWFVYEGBP7COF4G74ZCSF2",
+    "worker": "GALQRWTHCG3XBFISCOWKDMZCDD4I7OKRCMBAUCFMZAA6KEPZJITTUX6Y"
+  },
+  "transactions": {
+    "atomic_split": "5c5669b58a8b38e0db8a02a5ad2233962714f81732e3aecd42d070e6753ccfe5",
+    "escrow_create": "0e633c078d608acbdcb8bd5c9c34d5c9f8f79151ea99f98d60143050a8125c56",
+    "escrow_claim": "47e6edca759313830e6f36d21cbe7d151719843ce1b05176c07d39045f9e1a68",
+    "escrow_expire_create": "8611f1659fcd10700f7203697be42288ff7fbe3b905bd9943399e26898fc1f88",
+    "escrow_reclaim": "ed17c741b4441608520e4be1f1f796d296b72734efc3a0f758bc91b4bbb42240"
+  },
+  "escrow_balance_id": "0000000038dba3b7bdf649867eadc7aa5dc87db4aaf36752f6da01fb5381e7daf41dbe1b"
+}
