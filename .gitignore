@@ -1,5 +1,6 @@
 .venv/
 __pycache__/
 *.pyc
-.orbitsplit-used-tx.json
-.demo-keys.json
+orbitsplit.db
+*.db-journal
+.env
