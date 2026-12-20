@@ -26,6 +26,27 @@ with classic Stellar operations — no Soroban contract to deploy or audit:
    The cap applies to the whole split, so an agent can't dodge it by
    slicing one payment into many. All money math is integer stroops.
 
+## Architecture
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant API as Paid API (server.py)
+    participant Horizon as Stellar testnet (Horizon)
+    Agent->>API: GET /report
+    API-->>Agent: 402 + invoice (price, 90/10 split, hash memo)
+    Agent->>Horizon: ONE tx, two payment ops (atomic split)
+    Agent->>API: GET /report?tx=<hash>
+    API->>Horizon: verify memo + every leg
+    API->>API: claim tx hash in SQLite replay store
+    API-->>Agent: 200 report (replay of same tx -> 409)
+```
+
+Escrow path: payer creates a claimable balance (worker claims before the
+deadline, payer reclaims after it — predicates enforced by the ledger).
+Budget policy (per-payment cap, total cap, allowlist) is checked
+client-side before the agent signs anything.
+
 ## How to run
 
 Requires Python 3.10+ and internet access to Stellar testnet
@@ -52,29 +73,38 @@ Offline unit tests (money math, policy, invoice, replay):
 Run the paid API standalone:
 
 ```bash
-.venv/bin/python -m orbitsplit serve --provider G... --platform G... --price-xlm 2.5
+.venv/bin/python -m orbitsplit serve --provider G... --platform G... \
+    --price-xlm 2.5 --provider-bps 9000 --port 8402 --db orbitsplit.db
+curl localhost:8402/health   # {"status": "ok", "redeemed": 0}
+curl localhost:8402/report   # 402 + invoice until paid
 ```
+
+`serve` options: `--host/--port/--db/--invoice-id/--provider-bps`, or env
+`ORBITSPLIT_HOST/ORBITSPLIT_PORT/ORBITSPLIT_DB/ORBITSPLIT_LOG`.
+Redeemed tx hashes persist in SQLite (`--db`), so replay protection
+survives restarts.
 
 ## Verified on Stellar testnet
 
-From a real demo run on 2026-12-20 (run `59f9bead`, see
+From a real demo run on 2026-12-20 (run `4880012e`, see
 [`evidence.json`](evidence.json) for accounts):
 
 | Step | Transaction |
 | --- | --- |
-| Atomic split, 2.5 XLM → 2.25 provider + 0.25 platform | [`5c5669b5…ccfe5`](https://stellar.expert/explorer/testnet/tx/5c5669b58a8b38e0db8a02a5ad2233962714f81732e3aecd42d070e6753ccfe5) |
-| Escrow created, 3 XLM, worker-claimable for 1h | [`0e633c07…5c56`](https://stellar.expert/explorer/testnet/tx/0e633c078d608acbdcb8bd5c9c34d5c9f8f79151ea99f98d60143050a8125c56) |
-| Worker claims escrow (balance 10000 → 10002.99999 XLM) | [`47e6edca…a68`](https://stellar.expert/explorer/testnet/tx/47e6edca759313830e6f36d21cbe7d151719843ce1b05176c07d39045f9e1a68) |
-| Short escrow created, 1 XLM, 12s deadline | [`8611f165…8f88`](https://stellar.expert/explorer/testnet/tx/8611f1659fcd10700f7203697be42288ff7fbe3b905bd9943399e26898fc1f88) |
-| Payer reclaims after deadline | [`ed17c741…2240`](https://stellar.expert/explorer/testnet/tx/ed17c741b4441608520e4be1f1f796d296b72734efc3a0f758bc91b4bbb42240) |
+| Atomic split, 2.5 XLM → 2.25 provider + 0.25 platform | [`607061bc…e9fbc`](https://stellar.expert/explorer/testnet/tx/607061bc346a421e0d20d3287d84244308f7fd690018dc3697c282304fce9fbc) |
+| Escrow created, 3 XLM, worker-claimable for 1h | [`ab378bed…5c56`](https://stellar.expert/explorer/testnet/tx/ab378bed1fce8679c47bcc6b72078c9bfce2b92fb0e9f2abecd1c8497504b69f) |
+| Worker claims escrow (balance 10000 → 10002.99999 XLM) | [`bd3aa448…ea6`](https://stellar.expert/explorer/testnet/tx/bd3aa448a1e92d893eebbd31c3f7be5265e16913c285e9dd9ee2c5027e904ea6) |
+| Short escrow created, 1 XLM, 12s deadline | [`04f9e463…8f88`](https://stellar.expert/explorer/testnet/tx/04f9e4639ff025cf491a659227fd9ae5e1c2b5a548b6fb332cc97fc53e517e6e) |
+| Payer reclaims after deadline | [`fc631723…2240`](https://stellar.expert/explorer/testnet/tx/fc6317238481cce3551ffcbe2b4e9ec8a25980f4dcb119a209b68e2992e12233) |
 
 ## Layout
 
 - `orbitsplit/policy.py` — stroop-exact split math + budget policy (pure, tested offline)
 - `orbitsplit/stellar_client.py` — Friendbot funding, atomic split tx, claimable-balance escrow, Horizon verification
-- `orbitsplit/server.py` — the 402 paid API (stdlib HTTP, replay protection)
+- `orbitsplit/server.py` — the 402 paid API (stdlib HTTP, `/health`, logging)
+- `orbitsplit/store.py` — SQLite replay store (redeem-once, survives restarts)
 - `orbitsplit/cli.py` — `demo` and `serve` commands
-- `tests/` — 13 offline unit tests
+- `tests/` — 16 offline unit tests
 
 ## Honest limitations
 
@@ -87,8 +117,8 @@ From a real demo run on 2026-12-20 (run `59f9bead`, see
   memory and never persists secrets. Production use needs a real signer
   (e.g. delegated smart-account auth) — the policy layer is where caps
   and allowlists would bind to it.
-- **Replay store is a local JSON file** in `serve` mode; a multi-instance
-  deployment needs shared storage.
+- **Replay store is single-node SQLite** in `serve` mode; a
+  multi-instance deployment needs shared storage.
 - Built during the Stellar Hacks: Full Orbit window (Dec 14–29, 2026)
   with AI assistance; all on-chain claims above are verifiable from the
   transaction hashes.
