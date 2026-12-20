@@ -11,13 +11,16 @@ Flow (x402-style, Stellar-native settlement):
 from __future__ import annotations
 
 import json
-import os
+import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .policy import split_stroops, stroops_to_xlm
 from .stellar_client import StellarClient
+from .store import ReplayStore
+
+log = logging.getLogger("orbitsplit.server")
 
 
 class PaidReportService:
@@ -31,7 +34,7 @@ class PaidReportService:
         price_stroops: int,
         provider_bps: int = 9000,
         invoice_id: str = "report-0001",
-        used_tx_path: str | None = None,
+        db_path: str = ":memory:",
     ):
         self.client = client
         self.provider = provider
@@ -39,12 +42,8 @@ class PaidReportService:
         self.price_stroops = price_stroops
         self.weights = [provider_bps, 10_000 - provider_bps]
         self.invoice_id = invoice_id
-        self.used_tx_path = used_tx_path
-        self._used: set[str] = set()
+        self.store = ReplayStore(db_path)
         self._lock = threading.Lock()
-        if used_tx_path and os.path.exists(used_tx_path):
-            with open(used_tx_path) as fh:
-                self._used = set(json.load(fh))
 
     def invoice(self) -> dict:
         parts = split_stroops(self.price_stroops, self.weights)
@@ -71,18 +70,25 @@ class PaidReportService:
 
     def redeem(self, tx_hash: str) -> tuple[int, dict]:
         """Return (http_status, body) for a payment proof."""
+        if not tx_hash or len(tx_hash) != 64:
+            return 400, {"error": "invalid_tx_hash"}
         with self._lock:
-            if tx_hash in self._used:
+            if self.store.contains(tx_hash):
+                log.info("replay blocked tx=%s", tx_hash[:12])
                 return 409, {"error": "payment_already_redeemed", "tx": tx_hash}
-            ok = self.client.verify_split_payment(
-                tx_hash, self.invoice_id, self.expected_legs()
-            )
+            try:
+                ok = self.client.verify_split_payment(
+                    tx_hash, self.invoice_id, self.expected_legs()
+                )
+            except Exception:
+                log.exception("Horizon verification error tx=%s", tx_hash[:12])
+                return 502, {"error": "verification_unavailable"}
             if not ok:
+                log.info("payment not verified tx=%s", tx_hash[:12])
                 return 402, {**self.invoice(), "error": "payment_not_verified"}
-            self._used.add(tx_hash)
-            if self.used_tx_path:
-                with open(self.used_tx_path, "w") as fh:
-                    json.dump(sorted(self._used), fh)
+            if not self.store.claim(tx_hash, self.invoice_id):
+                return 409, {"error": "payment_already_redeemed", "tx": tx_hash}
+            log.info("redeemed tx=%s invoice=%s", tx_hash[:12], self.invoice_id)
         return 200, {
             "report": "OrbitSplit demo report: paid, split, and verified "
                       "on Stellar testnet.",
@@ -95,6 +101,9 @@ def make_handler(service: PaidReportService):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - http.server API
             parsed = urlparse(self.path)
+            if parsed.path == "/health":
+                return self._send(200, {"status": "ok",
+                                        "redeemed": service.store.count()})
             if parsed.path != "/report":
                 return self._send(404, {"error": "not_found"})
             tx = parse_qs(parsed.query).get("tx", [None])[0]
@@ -111,8 +120,8 @@ def make_handler(service: PaidReportService):
             self.end_headers()
             self.wfile.write(payload)
 
-        def log_message(self, *args):  # keep demo output clean
-            pass
+        def log_message(self, fmt, *args):
+            log.debug("%s - %s", self.address_string(), fmt % args)
 
     return Handler
 

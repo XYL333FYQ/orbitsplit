@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 import threading
 import time
 import urllib.error
@@ -157,18 +159,31 @@ def main() -> None:
     srv.add_argument("--provider", required=True)
     srv.add_argument("--platform", required=True)
     srv.add_argument("--price-xlm", default="2.5")
-    srv.add_argument("--port", type=int, default=8402)
+    srv.add_argument("--provider-bps", type=int, default=9000,
+                     help="provider share in basis points (default 9000 = 90%%)")
+    srv.add_argument("--invoice-id", default="report-0001")
+    srv.add_argument("--host", default=os.environ.get("ORBITSPLIT_HOST", "127.0.0.1"))
+    srv.add_argument("--port", type=int,
+                     default=int(os.environ.get("ORBITSPLIT_PORT", "8402")))
+    srv.add_argument("--db", default=os.environ.get("ORBITSPLIT_DB", "orbitsplit.db"),
+                     help="SQLite replay-store path (default orbitsplit.db)")
     args = parser.parse_args()
+    logging.basicConfig(level=os.environ.get("ORBITSPLIT_LOG", "INFO"),
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
     if args.cmd == "demo":
         run_demo(args.evidence)
     elif args.cmd == "serve":
+        if not 0 < args.provider_bps < 10_000:
+            parser.error("--provider-bps must be between 1 and 9999")
         service = PaidReportService(
             StellarClient(), args.provider, args.platform,
             price_stroops=xlm_to_stroops(args.price_xlm),
-            used_tx_path=".orbitsplit-used-tx.json",
+            provider_bps=args.provider_bps,
+            invoice_id=args.invoice_id,
+            db_path=args.db,
         )
-        serve(service, port=args.port)
+        serve(service, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
